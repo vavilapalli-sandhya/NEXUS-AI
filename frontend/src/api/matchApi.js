@@ -1,3 +1,4 @@
+
 import { apiRequest } from "./client.js";
 
 export function matchCandidates(payload) {
@@ -12,9 +13,11 @@ export function listJobs() {
 }
 
 export function getJobRankings(jobId) {
-  return apiRequest(`/match/jobs/${jobId}`);
+  return apiRequest(`/match/job/${jobId}`);
 }
 
 export function deleteJob(jobId) {
-  return apiRequest(`/jobs/${jobId}`, { method: "DELETE" });
+  return apiRequest(`/jobs/${jobId}`, {
+    method: "DELETE",
+  });
 }
