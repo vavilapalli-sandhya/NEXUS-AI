@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.auth import get_current_user
 from app.config import settings
 from app.database import get_db
 from app.models.resume import Resume
@@ -54,6 +55,29 @@ def _apply_extraction_and_parsing(record: Resume, file_path: Path) -> None:
     record.parsed_at = datetime.now(timezone.utc)
 
 
+def _get_owned_resume(
+    resume_id: int,
+    user_id: str,
+    db: Session,
+) -> Resume:
+    """Retrieve a resume only if it belongs to the authenticated user."""
+
+    record = db.scalar(
+        select(Resume).where(
+            Resume.id == resume_id,
+            Resume.user_id == user_id,
+        )
+    )
+
+    if not record:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Resume with id {resume_id} was not found.",
+        )
+
+    return record
+
+
 @router.post(
     "/upload",
     response_model=ResumeUploadResponse,
@@ -62,8 +86,10 @@ def _apply_extraction_and_parsing(record: Resume, file_path: Path) -> None:
 async def upload_resumes(
     files: list[UploadFile] = File(..., description="One or more PDF/DOCX resume files"),
     db: Session = Depends(get_db),
+    user_id: str = Depends(get_current_user),
 ) -> ResumeUploadResponse:
-    """Validate, store, extract text, parse profile & skills, and save resumes."""
+    """Upload and parse resumes for the authenticated user."""
+
     if not files:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -71,6 +97,7 @@ async def upload_resumes(
         )
 
     validated_uploads: list[ValidatedUpload] = []
+
     for upload_file in files:
         try:
             validated = await validate_upload_file(
@@ -90,6 +117,7 @@ async def upload_resumes(
             saved_paths.append(saved_path)
 
             record = Resume(
+                user_id=user_id,
                 original_filename=validated.original_filename,
                 stored_filename=validated.stored_filename,
                 file_path=str(saved_path),
@@ -98,18 +126,23 @@ async def upload_resumes(
                 file_size_bytes=len(validated.content),
                 upload_status="uploaded",
             )
+
             _apply_extraction_and_parsing(record, saved_path)
 
             db.add(record)
             created_records.append(record)
 
         db.commit()
+
         for record in created_records:
             db.refresh(record)
+
     except Exception:
         db.rollback()
+
         for path in saved_paths:
             delete_stored_file(path)
+
         raise
 
     return ResumeUploadResponse(
@@ -121,9 +154,18 @@ async def upload_resumes(
 
 
 @router.get("", response_model=ResumeListResponse)
-def list_resumes(db: Session = Depends(get_db)) -> ResumeListResponse:
-    """List all uploaded resumes ordered from newest to oldest."""
-    records = db.scalars(select(Resume).order_by(Resume.created_at.desc(), Resume.id.desc())).all()
+def list_resumes(
+    db: Session = Depends(get_db),
+    user_id: str = Depends(get_current_user),
+) -> ResumeListResponse:
+    """List only resumes belonging to the authenticated user."""
+
+    records = db.scalars(
+        select(Resume)
+        .where(Resume.user_id == user_id)
+        .order_by(Resume.created_at.desc(), Resume.id.desc())
+    ).all()
+
     return ResumeListResponse(
         total=len(records),
         resumes=[resume_to_summary(item) for item in records],
@@ -131,28 +173,30 @@ def list_resumes(db: Session = Depends(get_db)) -> ResumeListResponse:
 
 
 @router.get("/{resume_id}", response_model=ResumeDetailResponse)
-def get_resume(resume_id: int, db: Session = Depends(get_db)) -> ResumeDetailResponse:
-    """Retrieve parsed candidate profile, skills, and extracted text for a resume."""
-    record = db.get(Resume, resume_id)
-    if not record:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Resume with id {resume_id} was not found.",
-        )
+def get_resume(
+    resume_id: int,
+    db: Session = Depends(get_db),
+    user_id: str = Depends(get_current_user),
+) -> ResumeDetailResponse:
+    """Retrieve a resume only if it belongs to the authenticated user."""
+
+    record = _get_owned_resume(resume_id, user_id, db)
+
     return resume_to_detail(record)
 
 
 @router.post("/{resume_id}/reparse", response_model=ResumeDetailResponse)
-def reparse_resume(resume_id: int, db: Session = Depends(get_db)) -> ResumeDetailResponse:
-    """Re-run text extraction, parsing, and skill detection on a stored resume."""
-    record = db.get(Resume, resume_id)
-    if not record:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Resume with id {resume_id} was not found.",
-        )
+def reparse_resume(
+    resume_id: int,
+    db: Session = Depends(get_db),
+    user_id: str = Depends(get_current_user),
+) -> ResumeDetailResponse:
+    """Reparse only a resume belonging to the authenticated user."""
+
+    record = _get_owned_resume(resume_id, user_id, db)
 
     file_path = Path(record.file_path)
+
     if not file_path.is_file():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -160,28 +204,33 @@ def reparse_resume(resume_id: int, db: Session = Depends(get_db)) -> ResumeDetai
         )
 
     _apply_extraction_and_parsing(record, file_path)
+
     db.commit()
     db.refresh(record)
+
     return resume_to_detail(record)
 
 
 @router.delete("/{resume_id}", response_model=ResumeDeleteResponse)
-def delete_resume(resume_id: int, db: Session = Depends(get_db)) -> ResumeDeleteResponse:
-    """Delete an uploaded resume record and remove its stored file."""
-    record = db.get(Resume, resume_id)
-    if not record:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Resume with id {resume_id} was not found.",
-        )
+def delete_resume(
+    resume_id: int,
+    db: Session = Depends(get_db),
+    user_id: str = Depends(get_current_user),
+) -> ResumeDeleteResponse:
+    """Delete only a resume belonging to the authenticated user."""
+
+    record = _get_owned_resume(resume_id, user_id, db)
 
     stored_path = record.file_path
+    original_filename = record.original_filename
+
     db.delete(record)
     db.commit()
+
     delete_stored_file(stored_path)
 
     return ResumeDeleteResponse(
         status="success",
-        message=f"Deleted resume '{record.original_filename}'.",
+        message=f"Deleted resume '{original_filename}'.",
         deleted_id=resume_id,
     )

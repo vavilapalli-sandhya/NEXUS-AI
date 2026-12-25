@@ -1,7 +1,9 @@
-
 /**
  * Centralized HTTP client for the NEXUS AI FastAPI backend.
+ * Automatically attaches the Supabase access token.
  */
+
+import { supabase } from "../Lib/supabaseClient.js";
 
 const RAW_BASE_URL = (
   import.meta.env.VITE_API_URL || ""
@@ -19,7 +21,10 @@ export class ApiError extends Error {
 
 function extractErrorMessage(payload, fallbackMessage) {
   if (!payload) return fallbackMessage;
-  if (typeof payload.detail === "string") return payload.detail;
+
+  if (typeof payload.detail === "string") {
+    return payload.detail;
+  }
 
   if (Array.isArray(payload.detail) && payload.detail.length > 0) {
     return payload.detail
@@ -27,13 +32,35 @@ function extractErrorMessage(payload, fallbackMessage) {
       .join("; ");
   }
 
-  if (typeof payload.message === "string") return payload.message;
+  if (typeof payload.message === "string") {
+    return payload.message;
+  }
 
   return fallbackMessage;
 }
 
+async function getAuthHeaders() {
+  const { data, error } = await supabase.auth.getSession();
+
+  if (error) {
+    throw new ApiError("Unable to retrieve authentication session.", 401);
+  }
+
+  const accessToken = data.session?.access_token;
+
+  if (!accessToken) {
+    throw new ApiError("Please log in to continue.", 401);
+  }
+
+  return {
+    Authorization: `Bearer ${accessToken}`,
+  };
+}
+
 export async function apiRequest(path, options = {}) {
   const url = `${API_V1_BASE}${path}`;
+
+  const authHeaders = await getAuthHeaders();
 
   const response = await fetch(url, {
     ...options,
@@ -41,6 +68,7 @@ export async function apiRequest(path, options = {}) {
       ...(options.body instanceof FormData
         ? {}
         : { "Content-Type": "application/json" }),
+      ...authHeaders,
       ...(options.headers || {}),
     },
   });
@@ -66,11 +94,18 @@ export async function apiRequest(path, options = {}) {
   return payload;
 }
 
-export function uploadWithProgress(path, formData, onProgress) {
+export async function uploadWithProgress(path, formData, onProgress) {
+  const authHeaders = await getAuthHeaders();
+
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
 
     xhr.open("POST", `${API_V1_BASE}${path}`);
+
+    xhr.setRequestHeader(
+      "Authorization",
+      authHeaders.Authorization
+    );
 
     xhr.upload.addEventListener("progress", (event) => {
       if (event.lengthComputable && typeof onProgress === "function") {
@@ -92,7 +127,10 @@ export function uploadWithProgress(path, formData, onProgress) {
       }
 
       if (xhr.status >= 200 && xhr.status < 300) {
-        if (typeof onProgress === "function") onProgress(100);
+        if (typeof onProgress === "function") {
+          onProgress(100);
+        }
+
         resolve(payload);
       } else {
         reject(

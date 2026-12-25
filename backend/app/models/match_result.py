@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, Text
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, Text, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -19,6 +19,11 @@ class MatchResult(Base):
     __tablename__ = "match_results"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[str | None] = mapped_column(
+    String(36),
+    nullable=True,
+    index=True,
+)
     job_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
     )

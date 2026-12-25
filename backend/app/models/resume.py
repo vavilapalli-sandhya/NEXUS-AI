@@ -18,6 +18,11 @@ class Resume(Base):
     __tablename__ = "resumes"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[str | None] = mapped_column(
+    String(36),
+    nullable=True,
+    index=True,
+)
     original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
     stored_filename: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     file_path: Mapped[str] = mapped_column(String(500), nullable=False)

@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     APP_NAME: str = "NEXUS AI"
     APP_VERSION: str = "0.1.0"
     API_V1_PREFIX: str = "/api/v1"
+    SUPABASE_URL: str = "https://kiiaefthmsewbjkdxklw.supabase.co"
+    SUPABASE_AUDIENCE: str = "authenticated"
 
     DATABASE_URL: str = f"sqlite:///{(BASE_DIR / 'nexus_ai.db').as_posix()}"
 
