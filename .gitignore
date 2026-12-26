@@ -8,8 +8,8 @@ venv/
 
 # Environment & Local Data
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 backend/*.db
 backend/*.sqlite3
 backend/uploads/*
@@ -24,3 +24,7 @@ frontend/dist/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Temporary database maintenance scripts
+backend/check_db.py
+backend/restore_user_data.py
